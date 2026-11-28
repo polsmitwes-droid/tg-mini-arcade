@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Void Pulse — Telegram Mini App</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none}
+html,body{width:100%;height:100%;overflow:hidden;background:#07090d;color:#e6edf3;font-family:monospace}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#ui{position:fixed;top:14px;left:16px;right:16px;display:flex;justify-content:space-between;pointer-events:none;font-size:14px;z-index:2}
+#overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(7,9,13,.84);gap:14px;z-index:3;text-align:center;padding:20px}
+button{background:#38bdf8;color:#07090d;border:none;padding:12px 28px;border-radius:8px;font-weight:700;font-size:15px;font-family:monospace;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="ui"><span id="score">SCORE: 0</span><span id="best">BEST: 0</span></div>
+<div id="overlay">
+  <h2 style="letter-spacing:1px">VOID PULSE</h2>
+  <p style="color:#8b949e;font-size:13px;max-width:280px">Веди ядро пальцем, собирай голубые сферы и уклоняйся от красных осколков.</p>
+  <button id="startBtn">ИГРАТЬ</button>
+</div>
+<canvas id="c"></canvas>
+<script>
+const tg = window.Telegram?.WebApp;
+if (tg) {
+  tg.ready();
+  tg.expand();
+  tg.disableVerticalSwipes?.();
+}
+
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W, H, score = 0, best = 0, running = false, player = {x: 0, y: 0, r: 12}, items = [], actx = null;
+
+tg?.CloudStorage?.getItem("best_score", (err, val) => {
+  if (!err && val) { best = Number(val) || 0; document.getElementById("best").textContent = "BEST: " + best; }
+});
+
+function beep(freq, dur, type = "sine") {
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.08, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur);
+  } catch (e) {}
+}
+
+function resize() { W = cv.width = window.innerWidth; H = cv.height = window.innerHeight; }
+window.addEventListener("resize", resize); resize();
+
+function spawn() {
+  const good = Math.random() < 0.35;
+  items.push({ x: Math.random() * (W - 30) + 15, y: -20, vy: 2.6 + Math.random() * 2.5 + score * 0.04, r: good ? 9 : 13, good });
+}
+
+function startGame() {
+  score = 0; items = []; running = true;
+  player.x = W / 2; player.y = H * 0.78;
+  document.getElementById("score").textContent = "SCORE: 0";
+  document.getElementById("overlay").style.display = "none";
+  beep(440, 0.12);
+}
+
+function gameOver() {
+  running = false;
+  beep(110, 0.35, "sawtooth");
+  tg?.HapticFeedback?.notificationOccurred("error");
+  if (score > best) {
+    best = score;
+    document.getElementById("best").textContent = "BEST: " + best;
+    tg?.CloudStorage?.setItem("best_score", String(best));
+  }
+  const ov = document.getElementById("overlay");
+  ov.querySelector("h2").textContent = "GAME OVER · " + score;
+  ov.style.display = "flex";
+}
+
+function loop() {
+  ctx.fillStyle = "rgba(7, 9, 13, 0.32)";
+  ctx.fillRect(0, 0, W, H);
+  if (running) {
+    if (Math.random() < 0.06) spawn();
+    ctx.beginPath(); ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+    ctx.fillStyle = "#e6edf3"; ctx.fill();
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]; it.y += it.vy;
+      ctx.beginPath(); ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2);
+      ctx.fillStyle = it.good ? "#38bdf8" : "#ff5252"; ctx.fill();
+      if (Math.hypot(player.x - it.x, player.y - it.y) < player.r + it.r) {
+        if (it.good) {
+          score++; document.getElementById("score").textContent = "SCORE: " + score;
+          beep(660, 0.09);
+          tg?.HapticFeedback?.impactOccurred("light");
+          items.splice(i, 1);
+        } else { gameOver(); break; }
+      } else if (it.y > H + 30) items.splice(i, 1);
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+const move = e => {
+  if (!running) return;
+  const p = e.touches ? e.touches[0] : e;
+  player.x = Math.max(player.r, Math.min(W - player.r, p.clientX));
+  player.y = Math.max(player.r, Math.min(H - player.r, p.clientY));
+};
+cv.addEventListener("touchmove", move, {passive: true});
+cv.addEventListener("mousemove", move);
+document.getElementById("startBtn").onclick = startGame;
+loop();
+</script>
+</body>
+</html>
